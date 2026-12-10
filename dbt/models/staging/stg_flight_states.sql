@@ -1,0 +1,20 @@
+select
+    lower(trim(icao24)) as icao24,
+    coalesce(nullif(upper(trim(callsign)), ''), 'UNKNOWN') as callsign,
+    origin_country,
+    time_position,
+    last_contact,
+    event_time,
+    longitude,
+    latitude,
+    baro_altitude,
+    altitude_ft,
+    on_ground,
+    velocity,
+    speed_knots,
+    true_track,
+    vertical_rate,
+    squawk,
+    ingest_ts,
+    source_mode
+from {{ source('silver', 'flight_states_clean') }}

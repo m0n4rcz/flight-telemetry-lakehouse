@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: stg_flight_states
+    description: "Cleaned deduplicated ADS-B flight states from Iceberg Silver."
+    columns:
+      - name: icao24
+        tests:
+          - not_null
+      - name: event_time
+        tests:
+          - not_null
+
+  - name: stg_flight_alerts
+    description: "Real-time aviation anomaly alerts detected by Spark."
+    columns:
+      - name: alert_id
+        tests:
+          - not_null
+          - unique
+      - name: alert_type
+        tests:
+          - accepted_values:
+              values: ["EMERGENCY_SQUAWK", "RAPID_DESCENT", "HOLDING_PATTERN"]
+
+  - name: stg_airports
+    description: "Reference airports dimension staging."
+    columns:
+      - name: iata_code
+        tests:
+          - not_null
+          - unique
+
+  - name: stg_aircraft
+    description: "Reference aircraft metadata staging."
+    columns:
+      - name: icao24
+        tests:
+          - not_null
+          - unique

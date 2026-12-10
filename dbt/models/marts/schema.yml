@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  - name: dim_aircraft
+    description: "Aircraft dimension with SCD Type 2 history."
+    columns:
+      - name: aircraft_sk
+        tests:
+          - not_null
+          - unique
+      - name: icao24
+        tests:
+          - not_null
+
+  - name: dim_airports
+    description: "Reference airports dimension."
+    columns:
+      - name: iata_code
+        tests:
+          - not_null
+          - unique
+
+  - name: dim_date_hour
+    description: "Hourly date/time dimension derived from flight telemetry."
+    columns:
+      - name: date_hour_key
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_flight_segments
+    description: "Sessionized flight segments with duration and Haversine distance."
+    columns:
+      - name: segment_id
+        tests:
+          - not_null
+          - unique
+      - name: icao24
+        tests:
+          - not_null
+      - name: date_hour_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date_hour')
+              field: date_hour_key
+
+  - name: mart_airspace_congestion_hourly
+    description: "Hourly airspace density and anomaly counts per 2-degree grid cell."
+    columns:
+      - name: date_hour_key
+        tests:
+          - not_null
+
+  - name: mart_airline_operations_daily
+    description: "Daily flight volume, distance, and anomaly metrics by airline operator."
+    columns:
+      - name: flight_date
+        tests:
+          - not_null
+      - name: operator
+        tests:
+          - not_null

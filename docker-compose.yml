@@ -1,0 +1,316 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:v24.2.5
+    container_name: fts-redpanda
+    profiles: ["core"]
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+      - --mode dev-container
+      - --smp 1
+      - --memory 512M
+      - --overprovisioned
+    ports:
+      - "19092:19092"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redpanda-console:
+    image: redpandadata/console:v2.7.2
+    container_name: fts-redpanda-console
+    profiles: ["core"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8080:8080"
+    mem_limit: 256m
+
+  minio:
+    image: pgsty/minio:latest
+    container_name: fts-minio
+    profiles: ["core"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/minio/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: pgsty/minio:latest
+    container_name: fts-minio-init
+    profiles: ["core"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-minioadmin} $${MINIO_ROOT_PASSWORD:-minioadmin};
+      mc mb --ignore-existing local/$${MINIO_BUCKET:-lakehouse};
+      exit 0;
+      "
+    mem_limit: 128m
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: fts-postgres
+    profiles: ["core"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-dbs.sql:/docker-entrypoint-initdb.d/init-dbs.sql:ro,z
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    container_name: fts-iceberg-rest
+    profiles: ["core"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://${MINIO_BUCKET:-lakehouse}/warehouse
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      CATALOG_URI: jdbc:postgresql://postgres:5432/iceberg_catalog
+      CATALOG_JDBC_USER: ${POSTGRES_USER:-postgres}
+      CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "8181:8181"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8181"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  spark:
+    build:
+      context: .
+      dockerfile: infra/spark/Dockerfile.spark
+    container_name: fts-spark
+    profiles: ["streaming"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_healthy
+    environment:
+      REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      ICEBERG_REST_URI: http://iceberg-rest:8181
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_REGION: us-east-1
+      SPARK_DRIVER_MEMORY: 1536m
+    volumes:
+      - ./src:/app/src:ro,z
+      - ./data:/app/data:ro,z
+      - spark_checkpoints:/opt/spark/checkpoints
+    command: ["tail", "-f", "/dev/null"]
+    mem_limit: 3g
+
+  trino:
+    image: trinodb/trino:455
+    container_name: fts-trino
+    profiles: ["analytics"]
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    ports:
+      - "8082:8080"
+    volumes:
+      - ./infra/trino/catalog:/etc/trino/catalog:ro,z
+      - ./infra/trino/jvm.config:/etc/trino/jvm.config:ro,z
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  ingestion:
+    build:
+      context: .
+      dockerfile: infra/ingestion/Dockerfile.ingestion
+    profiles: ["cli"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BOOTSTRAP_SERVERS: redpanda:9092
+    volumes:
+      - ./src:/app/src:ro,z
+      - ./data:/app/data:ro,z
+    mem_limit: 512m
+
+  dbt:
+    build:
+      context: .
+      dockerfile: infra/dbt/Dockerfile.dbt
+    profiles: ["cli"]
+    depends_on:
+      trino:
+        condition: service_healthy
+    environment:
+      DBT_PROFILES_DIR: /usr/app/dbt
+    volumes:
+      - ./dbt:/usr/app/dbt:z
+    working_dir: /usr/app/dbt
+    mem_limit: 512m
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: infra/dashboard/Dockerfile.dashboard
+    container_name: fts-dashboard
+    profiles: ["dashboard"]
+    depends_on:
+      trino:
+        condition: service_healthy
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: ${TRINO_USER:-admin}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app/dashboard:ro,z
+    mem_limit: 512m
+
+  airflow-init:
+    build:
+      context: .
+      dockerfile: infra/airflow/Dockerfile.airflow
+    container_name: fts-airflow-init
+    profiles: ["orchestration"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: fts-airflow-secret-key
+    entrypoint: >
+      /bin/bash -c "
+      airflow db migrate &&
+      airflow users create --username admin --password admin --firstname Data --lastname Engineer --role Admin --email admin@example.com || true
+      "
+    mem_limit: 768m
+
+  airflow-webserver:
+    build:
+      context: .
+      dockerfile: infra/airflow/Dockerfile.airflow
+    container_name: fts-airflow-webserver
+    profiles: ["orchestration"]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      trino:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/airflow
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      AIRFLOW__WEBSERVER__SECRET_KEY: fts-airflow-secret-key
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: ${TRINO_USER:-admin}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro,z
+      - ./dbt:/opt/airflow/dbt:z
+      - ./data:/opt/airflow/data:ro,z
+    command: ["webserver"]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  airflow-scheduler:
+    build:
+      context: .
+      dockerfile: infra/airflow/Dockerfile.airflow
+    container_name: fts-airflow-scheduler
+    profiles: ["orchestration"]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      trino:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/airflow
+      AIRFLOW__WEBSERVER__SECRET_KEY: fts-airflow-secret-key
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+      TRINO_USER: ${TRINO_USER:-admin}
+      TRINO_CATALOG: ${TRINO_CATALOG:-iceberg}
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro,z
+      - ./dbt:/opt/airflow/dbt:z
+      - ./data:/opt/airflow/data:ro,z
+    command: ["scheduler"]
+    mem_limit: 1g
+
+volumes:
+  redpanda_data:
+  minio_data:
+  postgres_data:
+  spark_checkpoints:

@@ -1,0 +1,15 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "pydantic>=2.7,<3.0" \
+    "kafka-python-ng>=2.2.2" \
+    "requests>=2.31" \
+    "tenacity>=8.3" \
+    "python-dotenv>=1.0"
+
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
+
+ENTRYPOINT ["python", "-m", "src.ingestion.producer"]

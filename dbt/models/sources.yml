@@ -1,0 +1,18 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: iceberg
+    schema: bronze
+    tables:
+      - name: ref_airports
+      - name: ref_aircraft
+      - name: flight_states_raw
+      - name: flight_states_dlq
+
+  - name: silver
+    database: iceberg
+    schema: silver
+    tables:
+      - name: flight_states_clean
+      - name: flight_alerts

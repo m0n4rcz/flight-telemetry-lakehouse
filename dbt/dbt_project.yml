@@ -1,0 +1,22 @@
+name: flight_tracking_lakehouse
+version: "1.0.0"
+config-version: 2
+
+profile: flight_tracking_lakehouse
+
+model-paths: ["models"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+
+clean-targets:
+  - target
+  - dbt_packages
+
+models:
+  flight_tracking_lakehouse:
+    staging:
+      +schema: silver
+      +materialized: view
+    marts:
+      +schema: gold
+      +materialized: table

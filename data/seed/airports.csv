@@ -1,0 +1,16 @@
+iata_code,icao_code,airport_name,city,country,latitude,longitude,timezone
+HAN,VVNB,Noi Bai International Airport,Hanoi,Vietnam,21.2212,105.8072,Asia/Ho_Chi_Minh
+SGN,VVTS,Tan Son Nhat International Airport,Ho Chi Minh City,Vietnam,10.8188,106.6519,Asia/Ho_Chi_Minh
+DAD,VVDN,Da Nang International Airport,Da Nang,Vietnam,16.0439,108.1994,Asia/Ho_Chi_Minh
+PQC,VVPQ,Phu Quoc International Airport,Phu Quoc,Vietnam,10.1698,103.9931,Asia/Ho_Chi_Minh
+CXR,VVCR,Cam Ranh International Airport,Nha Trang,Vietnam,11.9982,109.2194,Asia/Ho_Chi_Minh
+SIN,WSSS,Singapore Changi Airport,Singapore,Singapore,1.3644,103.9915,Asia/Singapore
+BKK,VTBS,Suvarnabhumi Airport,Bangkok,Thailand,13.6900,100.7501,Asia/Bangkok
+DMK,VTBD,Don Mueang International Airport,Bangkok,Thailand,13.9126,100.6068,Asia/Bangkok
+KUL,WMKK,Kuala Lumpur International Airport,Kuala Lumpur,Malaysia,2.7456,101.7099,Asia/Kuala_Lumpur
+HKG,VHHH,Hong Kong International Airport,Hong Kong,Hong Kong,22.3080,113.9185,Asia/Hong_Kong
+TPE,RCTP,Taoyuan International Airport,Taipei,Taiwan,25.0777,121.2328,Asia/Taipei
+ICN,RKSI,Incheon International Airport,Seoul,South Korea,37.4602,126.4407,Asia/Seoul
+NRT,RJAA,Narita International Airport,Tokyo,Japan,35.7720,140.3929,Asia/Tokyo
+SYD,YSSY,Sydney Kingsford Smith Airport,Sydney,Australia,-33.9461,151.1772,Australia/Sydney
+DXB,OMDB,Dubai International Airport,Dubai,United Arab Emirates,25.2532,55.3657,Asia/Dubai
